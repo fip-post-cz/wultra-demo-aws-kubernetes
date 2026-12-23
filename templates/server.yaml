@@ -1,0 +1,122 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "powerauth.fullname" . }}-server
+  labels:
+    {{- include "powerauth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  selector:
+    {{- include "powerauth.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "powerauth.fullname" . }}-server
+  labels:
+    {{- include "powerauth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "powerauth.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        {{- include "powerauth.labels" . | nindent 8 }}
+        app.kubernetes.io/component: server
+    spec:
+      automountServiceAccountToken: false
+      # Variables like SERVER_PORT, generated from services, would change the configuration of the application
+      enableServiceLinks: false
+      initContainers:
+        {{- if .Values.postgresql.enabled }}
+        - name: wait-for-db
+          image: {{ .Values.postgresql.image }}
+          command: ["sh", "-c", "until pg_isready -h \"$HOST\"; do sleep 2; done"]
+          env:
+            - name: HOST
+              value: {{ include "powerauth.fullname" . }}-db
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+        {{- end }}
+        # Creates or updates the database schema
+        - name: migrate
+          image: {{ .Values.server.initImage }}
+          env:
+            - name: POWERAUTH_SERVER_DATASOURCE_URL
+              value: {{ include "powerauth.databaseUrl" . | quote }}
+            - name: POWERAUTH_SERVER_DATASOURCE_USERNAME
+              value: {{ .Values.database.username | quote }}
+            - name: POWERAUTH_SERVER_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "powerauth.secretName" . }}
+                  key: database-password
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: server
+          image: {{ .Values.server.image }}
+          env:
+            - name: POWERAUTH_SERVER_DATASOURCE_URL
+              value: {{ include "powerauth.databaseUrl" . | quote }}
+            - name: POWERAUTH_SERVER_DATASOURCE_USERNAME
+              value: {{ .Values.database.username | quote }}
+            - name: POWERAUTH_SERVER_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "powerauth.secretName" . }}
+                  key: database-password
+            - name: POWERAUTH_SERVER_DB_MASTER_ENCRYPTION_KEY_AEAD_KMAC
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "powerauth.secretName" . }}
+                  key: encryption-key
+            - name: JAVA_OPTS
+              value: {{ .Values.server.javaOpts | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet:
+              path: /powerauth-java-server/actuator/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /powerauth-java-server/actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /powerauth-java-server/actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          lifecycle:
+            preStop:
+              exec:
+                # The image uses SIGQUIT, which does not stop Java
+                command: ["sh", "-c", "kill -TERM 1"]
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

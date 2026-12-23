@@ -1,0 +1,6 @@
+apiVersion: v2
+name: powerauth
+description: PowerAuth test server with PowerAuth server, enrollment server and PostgreSQL. For a demo only.
+type: application
+version: 0.1.0
+appVersion: "2.2.0"

@@ -1,0 +1,118 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "powerauth.fullname" . }}-enrollment-server
+  labels:
+    {{- include "powerauth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: enrollment-server
+spec:
+  selector:
+    {{- include "powerauth.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: enrollment-server
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "powerauth.fullname" . }}-enrollment-server
+  labels:
+    {{- include "powerauth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: enrollment-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "powerauth.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: enrollment-server
+  template:
+    metadata:
+      labels:
+        {{- include "powerauth.labels" . | nindent 8 }}
+        app.kubernetes.io/component: enrollment-server
+    spec:
+      automountServiceAccountToken: false
+      # Variables like SERVER_PORT, generated from services, would change the configuration of the application
+      enableServiceLinks: false
+      initContainers:
+        # The components start one after another, so their migrations do not run in the shared DB at the same time
+        - name: wait-for-server
+          image: {{ .Values.enrollmentServer.image }}
+          command: ["sh", "-c", "until curl --fail --silent --output /dev/null --max-time 5 \"$URL\"; do sleep 2; done"]
+          env:
+            - name: URL
+              value: http://{{ include "powerauth.fullname" . }}-server:8080/powerauth-java-server/actuator/health
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+        # Creates or updates the database schema
+        - name: migrate
+          image: {{ .Values.enrollmentServer.initImage }}
+          env:
+            - name: ENROLLMENT_SERVER_DATASOURCE_URL
+              value: {{ include "powerauth.databaseUrl" . | quote }}
+            - name: ENROLLMENT_SERVER_DATASOURCE_USERNAME
+              value: {{ .Values.database.username | quote }}
+            - name: ENROLLMENT_SERVER_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "powerauth.secretName" . }}
+                  key: database-password
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: enrollment-server
+          image: {{ .Values.enrollmentServer.image }}
+          env:
+            - name: ENROLLMENT_SERVER_DATASOURCE_URL
+              value: {{ include "powerauth.databaseUrl" . | quote }}
+            - name: ENROLLMENT_SERVER_DATASOURCE_USERNAME
+              value: {{ .Values.database.username | quote }}
+            - name: ENROLLMENT_SERVER_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "powerauth.secretName" . }}
+                  key: database-password
+            - name: ENROLLMENT_SERVER_POWERAUTH_SERVICE_URL
+              value: http://{{ include "powerauth.fullname" . }}-server:8080/powerauth-java-server/rest
+            - name: JAVA_OPTS
+              value: {{ .Values.enrollmentServer.javaOpts | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet:
+              path: /enrollment-server/actuator/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /enrollment-server/actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /enrollment-server/actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          lifecycle:
+            preStop:
+              exec:
+                # The image uses SIGQUIT, which does not stop Java
+                command: ["sh", "-c", "kill -TERM 1"]
+          resources:
+            {{- toYaml .Values.enrollmentServer.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

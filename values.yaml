@@ -1,0 +1,76 @@
+secrets:
+  # Existing secret with the keys "database-password" and "encryption-key". Empty value creates a secret.
+  existingSecret: ""
+  # Empty values are generated on the first install and kept on upgrades
+  databasePassword: ""
+  # 32 random bytes in Base64, the data in the DB cannot be read without it
+  encryptionKey: ""
+
+database:
+  username: powerauth
+  # Used only when postgresql.enabled is false, e.g. jdbc:postgresql://host:5432/powerauth
+  externalUrl: ""
+
+postgresql:
+  enabled: true
+  image: postgres:19
+  storage:
+    size: 1Gi
+    # Empty value uses the default storage class of the cluster
+    storageClassName: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+# PowerAuth server, the backend
+server:
+  image: powerauth/server:2.2.1_1
+  initImage: powerauth/server-init:2.2.1_1
+  javaOpts: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+
+# Public API for the mobile SDK, which the test server emulates
+enrollmentServer:
+  image: powerauth/enrollment-server:2.2.9_1
+  initImage: powerauth/enrollment-server-init:2.2.9_1
+  javaOpts: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+
+testServer:
+  image: powerauth/powerauth-test-server:2.2.0
+  initImage: powerauth/powerauth-test-server-init:2.2.0
+  javaOpts: ""
+  service:
+    # LoadBalancer makes it available from outside. The API has no authentication.
+    type: ClusterIP
+    port: 8080
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    host: powerauth.example.com
+    # Name of an existing TLS secret, empty value uses plain HTTP
+    tlsSecretName: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+
+# The DB, the PowerAuth server and the enrollment server accept connections only from pods of this release
+networkPolicy:
+  enabled: true

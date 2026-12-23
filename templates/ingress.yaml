@@ -1,0 +1,34 @@
+{{- if .Values.testServer.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "powerauth.fullname" . }}-test-server
+  labels:
+    {{- include "powerauth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: test-server
+  {{- with .Values.testServer.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.testServer.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.testServer.ingress.tlsSecretName }}
+  tls:
+    - hosts:
+        - {{ $.Values.testServer.ingress.host }}
+      secretName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.testServer.ingress.host }}
+      http:
+        paths:
+          - path: /powerauth-test-server
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "powerauth.fullname" . }}-test-server
+                port:
+                  name: http
+{{- end }}

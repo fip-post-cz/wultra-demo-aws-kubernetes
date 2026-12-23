@@ -1,0 +1,121 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "powerauth.fullname" . }}-test-server
+  labels:
+    {{- include "powerauth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: test-server
+spec:
+  type: {{ .Values.testServer.service.type }}
+  selector:
+    {{- include "powerauth.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: test-server
+  ports:
+    - name: http
+      port: {{ .Values.testServer.service.port }}
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "powerauth.fullname" . }}-test-server
+  labels:
+    {{- include "powerauth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: test-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "powerauth.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: test-server
+  template:
+    metadata:
+      labels:
+        {{- include "powerauth.labels" . | nindent 8 }}
+        app.kubernetes.io/component: test-server
+    spec:
+      automountServiceAccountToken: false
+      # Variables like SERVER_PORT, generated from services, would change the configuration of the application
+      enableServiceLinks: false
+      initContainers:
+        - name: wait-for-enrollment-server
+          image: {{ .Values.testServer.image }}
+          command: ["sh", "-c", "until curl --fail --silent --output /dev/null --max-time 5 \"$URL\"; do sleep 2; done"]
+          env:
+            - name: URL
+              value: http://{{ include "powerauth.fullname" . }}-enrollment-server:8080/enrollment-server/actuator/health
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+        # Creates or updates the database schema
+        - name: migrate
+          image: {{ .Values.testServer.initImage }}
+          env:
+            - name: POWERAUTH_TEST_SERVER_DATASOURCE_URL
+              value: {{ include "powerauth.databaseUrl" . | quote }}
+            - name: POWERAUTH_TEST_SERVER_DATASOURCE_USERNAME
+              value: {{ .Values.database.username | quote }}
+            - name: POWERAUTH_TEST_SERVER_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "powerauth.secretName" . }}
+                  key: database-password
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: test-server
+          image: {{ .Values.testServer.image }}
+          env:
+            - name: POWERAUTH_TEST_SERVER_DATASOURCE_URL
+              value: {{ include "powerauth.databaseUrl" . | quote }}
+            - name: POWERAUTH_TEST_SERVER_DATASOURCE_USERNAME
+              value: {{ .Values.database.username | quote }}
+            - name: POWERAUTH_TEST_SERVER_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "powerauth.secretName" . }}
+                  key: database-password
+            - name: POWERAUTH_TEST_SERVER_ENROLLMENT_SERVER_URL
+              value: http://{{ include "powerauth.fullname" . }}-enrollment-server:8080/enrollment-server
+            # Migrations are done by the init container
+            - name: LQ_ENABLED
+              value: "false"
+            - name: JAVA_OPTS
+              value: {{ .Values.testServer.javaOpts | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet:
+              path: /powerauth-test-server/actuator/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /powerauth-test-server/actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /powerauth-test-server/actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          lifecycle:
+            preStop:
+              exec:
+                # The image uses SIGQUIT, which does not stop Java
+                command: ["sh", "-c", "kill -TERM 1"]
+          resources:
+            {{- toYaml .Values.testServer.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

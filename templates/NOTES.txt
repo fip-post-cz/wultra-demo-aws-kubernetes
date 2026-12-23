@@ -1,0 +1,16 @@
+{{- if .Values.testServer.ingress.enabled }}
+Home page: {{ ternary "http" "https" (empty .Values.testServer.ingress.tlsSecretName) }}://{{ .Values.testServer.ingress.host }}/powerauth-test-server/
+{{- else if eq .Values.testServer.service.type "LoadBalancer" }}
+Get the public address:
+
+  kubectl --namespace {{ .Release.Namespace }} get service {{ include "powerauth.fullname" . }}-test-server
+
+Home page: http://<EXTERNAL-IP>:{{ .Values.testServer.service.port }}/powerauth-test-server/
+{{- else }}
+Forward the port to your computer:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "powerauth.fullname" . }}-test-server 8080:{{ .Values.testServer.service.port }}
+
+Home page: http://localhost:8080/powerauth-test-server/
+{{- end }}
+Swagger, where you can try the API: the same address with swagger-ui/index.html
